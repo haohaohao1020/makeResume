@@ -32,6 +32,38 @@ CONFIG_DIR = os.path.join(os.path.expanduser("~"), ".resume_editor")
 RECENT_FILE = os.path.join(CONFIG_DIR, "recent.json")
 
 
+class ResumeEditCommand(QUndoCommand):
+    def __init__(self, window, old_state, new_state, description="编辑"):
+        super().__init__(description)
+        self._window = window
+        self._old_state = old_state
+        self._new_state = new_state
+        self._first_redo = True
+
+    def redo(self):
+        if self._first_redo:
+            self._first_redo = False
+            return
+        self._restore_state(self._new_state)
+
+    def undo(self):
+        self._restore_state(self._old_state)
+
+    def _restore_state(self, state):
+        if not state:
+            return
+        self._window._is_undo_redo = True
+        try:
+            self._window._resume_data = copy.deepcopy(state)
+            self._window._sync_ui_from_data()
+            self._window._preview_widget.set_resume_data(copy.deepcopy(state))
+            total = self._window._section_editor.get_total_char_count()
+            self._window._status_chars.setText(f"字数：{total}")
+            self._window._prev_state = copy.deepcopy(state)
+        finally:
+            self._window._is_undo_redo = False
+
+
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -40,6 +72,12 @@ class MainWindow(QMainWindow):
         self._current_file = None
         self._undo_stack = QUndoStack(self)
         self._undo_stack.setUndoLimit(100)
+        self._prev_state = None
+        self._undo_timer = QTimer(self)
+        self._undo_timer.setSingleShot(True)
+        self._undo_timer.setInterval(500)
+        self._undo_timer.timeout.connect(self._commit_undo_state)
+        self._is_undo_redo = False
 
         self._init_ui()
         self._create_menus()
@@ -494,12 +532,16 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "提示", "请先选择一个模板")
             return
         tid = items[0].data(Qt.ItemDataRole.UserRole)
-        self._apply_template(tid)
+        self._apply_template(tid, record_undo=True)
 
-    def _apply_template(self, template_id):
+    def _apply_template(self, template_id, record_undo=False):
         template = self._template_mgr.get_template(template_id)
         if not template:
             return
+
+        old_state = None
+        if record_undo and not self._is_undo_redo and self._resume_data:
+            old_state = copy.deepcopy(self._resume_data)
 
         if self._resume_data:
             existing_sections = self._resume_data.get("sections", {})
@@ -523,6 +565,13 @@ class MainWindow(QMainWindow):
         self._sync_ui_from_data()
         self._update_preview()
         self._status_template.setText(f"模板：{template['name']}")
+
+        if old_state and not self._is_undo_redo:
+            new_state = copy.deepcopy(self._resume_data)
+            cmd = ResumeEditCommand(self, old_state, new_state, f"应用模板：{template['name']}")
+            self._undo_stack.push(cmd)
+            self._prev_state = new_state
+
         self._statusbar.showMessage(f"已应用模板：{template['name']}", 3000)
 
     def _sync_ui_from_data(self):
@@ -602,14 +651,40 @@ class MainWindow(QMainWindow):
         total = self._section_editor.get_total_char_count()
         self._status_chars.setText(f"字数：{total}")
 
+    def _commit_undo_state(self):
+        if self._is_undo_redo or not self._prev_state or not self._resume_data:
+            return
+        self._sync_data_from_ui()
+        current_state = copy.deepcopy(self._resume_data)
+        if current_state != self._prev_state:
+            cmd = ResumeEditCommand(self, self._prev_state, current_state, "编辑内容")
+            self._undo_stack.push(cmd)
+            self._prev_state = copy.deepcopy(current_state)
+
     def _on_content_changed(self):
         self._update_preview()
+        if not self._is_undo_redo and self._prev_state is None:
+            self._prev_state = copy.deepcopy(self._resume_data)
+        if not self._is_undo_redo:
+            self._undo_timer.start()
 
     def _on_section_order_changed(self):
+        self._sync_data_from_ui()
+        if not self._is_undo_redo:
+            if self._prev_state is None:
+                self._prev_state = copy.deepcopy(self._resume_data)
+            current_state = copy.deepcopy(self._resume_data)
+            cmd = ResumeEditCommand(self, self._prev_state, current_state, "调整板块顺序")
+            self._undo_stack.push(cmd)
+            self._prev_state = current_state
         self._update_preview()
 
     def _on_style_changed(self):
         self._update_preview()
+        if not self._is_undo_redo and self._prev_state is None:
+            self._prev_state = copy.deepcopy(self._resume_data)
+        if not self._is_undo_redo:
+            self._undo_timer.start()
 
     def _on_tab_changed(self, index):
         if index == 1:
@@ -618,14 +693,22 @@ class MainWindow(QMainWindow):
     def _pick_font_color(self):
         color = QColorDialog.getColor(QColor(self._font_color), self, "选择字体颜色")
         if color.isValid():
+            old_state = copy.deepcopy(self._resume_data) if not self._is_undo_redo else None
             self._font_color = color.name()
             self._update_color_btn()
             self._on_style_changed()
+            if old_state and not self._is_undo_redo:
+                self._sync_data_from_ui()
+                new_state = copy.deepcopy(self._resume_data)
+                cmd = ResumeEditCommand(self, old_state, new_state, "修改字体颜色")
+                self._undo_stack.push(cmd)
+                self._prev_state = new_state
 
     def _update_color_btn(self):
         self._font_color_btn.setStyleSheet(f"background-color: {self._font_color}; border: 1px solid #999;")
 
     def _apply_global_font(self):
+        old_state = copy.deepcopy(self._resume_data) if not self._is_undo_redo else None
         font = QFont(
             self._font_family_combo.currentText(),
             self._font_size_spin.value(),
@@ -635,21 +718,39 @@ class MainWindow(QMainWindow):
             font.setBold(True)
         self._section_editor.apply_font_to_all(font)
         self._on_style_changed()
+        if old_state and not self._is_undo_redo:
+            self._sync_data_from_ui()
+            new_state = copy.deepcopy(self._resume_data)
+            cmd = ResumeEditCommand(self, old_state, new_state, "统一应用字体")
+            self._undo_stack.push(cmd)
+            self._prev_state = new_state
         self._statusbar.showMessage("已统一应用字体到所有板块", 2000)
 
     def _apply_color_scheme(self):
         scheme_name = self._color_scheme_combo.currentText()
         if scheme_name in COLOR_SCHEMES and self._resume_data:
+            old_state = copy.deepcopy(self._resume_data) if not self._is_undo_redo else None
             self._resume_data["color_scheme"] = dict(COLOR_SCHEMES[scheme_name])
             self._font_color = COLOR_SCHEMES[scheme_name]["text"]
             self._update_color_btn()
             self._update_preview()
+            if old_state and not self._is_undo_redo:
+                new_state = copy.deepcopy(self._resume_data)
+                cmd = ResumeEditCommand(self, old_state, new_state, f"应用配色：{scheme_name}")
+                self._undo_stack.push(cmd)
+                self._prev_state = new_state
             self._statusbar.showMessage(f"已应用配色方案：{scheme_name}", 2000)
 
     def _reset_all_style(self):
         tid = self._resume_data.get("template_id") if self._resume_data else None
         if tid:
+            old_state = copy.deepcopy(self._resume_data) if not self._is_undo_redo else None
             self._apply_template(tid)
+            if old_state and not self._is_undo_redo:
+                new_state = copy.deepcopy(self._resume_data)
+                cmd = ResumeEditCommand(self, old_state, new_state, "重置样式")
+                self._undo_stack.push(cmd)
+                self._prev_state = new_state
             self._statusbar.showMessage("已重置为模板默认样式", 2000)
         else:
             QMessageBox.information(self, "提示", "请先选择一个模板")
@@ -657,13 +758,20 @@ class MainWindow(QMainWindow):
     def _clear_all_content(self):
         reply = QMessageBox.question(
             self, "确认清空",
-            "确定要清空所有板块内容吗？此操作不可撤销。",
+            "确定要清空所有板块内容吗？此操作可撤销。",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No
         )
         if reply == QMessageBox.StandardButton.Yes:
+            old_state = copy.deepcopy(self._resume_data) if not self._is_undo_redo else None
             self._section_editor.clear_all_content()
             self._on_content_changed()
+            if old_state and not self._is_undo_redo:
+                self._sync_data_from_ui()
+                new_state = copy.deepcopy(self._resume_data)
+                cmd = ResumeEditCommand(self, old_state, new_state, "清空所有内容")
+                self._undo_stack.push(cmd)
+                self._prev_state = new_state
             self._statusbar.showMessage("已清空所有内容", 2000)
 
     def _new_resume(self):
@@ -673,6 +781,8 @@ class MainWindow(QMainWindow):
         self._update_preview()
         self._status_file.setText("未保存")
         self._status_template.setText("模板：简约商务")
+        self._undo_stack.clear()
+        self._prev_state = copy.deepcopy(self._resume_data)
         self._statusbar.showMessage("已新建简历", 2000)
 
     def _open_file(self):
@@ -689,6 +799,8 @@ class MainWindow(QMainWindow):
                 self._status_file.setText(file_path)
                 add_recent_file(RECENT_FILE, file_path)
                 self._refresh_recent_menu()
+                self._undo_stack.clear()
+                self._prev_state = copy.deepcopy(self._resume_data)
                 self._statusbar.showMessage(f"已加载：{file_path}", 3000)
             else:
                 QMessageBox.warning(self, "打开失败", msg)
@@ -743,6 +855,8 @@ class MainWindow(QMainWindow):
             self._sync_ui_from_data()
             self._update_preview()
             self._status_file.setText(file_path)
+            self._undo_stack.clear()
+            self._prev_state = copy.deepcopy(self._resume_data)
             self._statusbar.showMessage(f"已加载：{file_path}", 3000)
         else:
             QMessageBox.warning(self, "打开失败", msg)

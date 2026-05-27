@@ -1,12 +1,16 @@
 import os
 import tempfile
 
-from PyQt6.QtCore import QSize, QRectF, Qt
-from PyQt6.QtGui import QPainter, QImage
+from PyQt6.QtCore import QSize, QRectF, Qt, QMarginsF
+from PyQt6.QtGui import QPainter, QImage, QPageSize, QPageLayout
 from PyQt6.QtPrintSupport import QPrinter, QPrintDialog, QPrintPreviewDialog
 from PyQt6.QtWidgets import QMessageBox
 
 from app.styles import PAGE_SIZES, DEFAULT_PAGE_SIZE
+
+
+def _get_a4_page_size():
+    return QPageSize(QPageSize.PageSizeId.A4)
 
 
 def export_pdf(widget, file_path, page_size_name=None, resolution=300):
@@ -18,10 +22,11 @@ def export_pdf(widget, file_path, page_size_name=None, resolution=300):
         printer.setOutputFormat(QPrinter.OutputFormat.PdfFormat)
         printer.setOutputFileName(file_path)
         printer.setResolution(resolution)
-        printer.setPageSize(QPrinter.PageSize.A4)
-        printer.setPageMargins(pw * 0.1, ph * 0.05, pw * 0.1, ph * 0.05, QPrinter.Unit.Millimeter)
+        page_layout = QPageLayout(_get_a4_page_size(), QPageLayout.Orientation.Portrait,
+                                  QMarginsF(pw * 0.1, ph * 0.05, pw * 0.1, ph * 0.05))
+        printer.setPageLayout(page_layout)
 
-        painter = QPainter(printer)
+        painter = QPainter()
         if not painter.begin(printer):
             return False, "无法初始化PDF渲染器"
 
@@ -73,11 +78,12 @@ def export_image(widget, file_path, fmt="PNG", resolution=300, page_size_name=No
 def print_resume(widget, parent=None):
     try:
         printer = QPrinter(QPrinter.PrinterMode.HighResolution)
-        printer.setPageSize(QPrinter.PageSize.A4)
+        page_layout = QPageLayout(_get_a4_page_size(), QPageLayout.Orientation.Portrait, QMarginsF(20, 20, 20, 20))
+        printer.setPageLayout(page_layout)
 
         dialog = QPrintDialog(printer, parent)
         if dialog.exec() == QPrintDialog.DialogCode.Accepted:
-            painter = QPainter(printer)
+            painter = QPainter()
             if not painter.begin(printer):
                 QMessageBox.warning(parent, "打印失败", "无法初始化打印渲染器")
                 return False
@@ -98,12 +104,13 @@ def print_resume(widget, parent=None):
 def print_preview(widget, parent=None):
     try:
         printer = QPrinter(QPrinter.PrinterMode.HighResolution)
-        printer.setPageSize(QPrinter.PageSize.A4)
+        page_layout = QPageLayout(_get_a4_page_size(), QPageLayout.Orientation.Portrait, QMarginsF(20, 20, 20, 20))
+        printer.setPageLayout(page_layout)
 
         preview = QPrintPreviewDialog(printer, parent)
 
         def render_page(p):
-            painter = QPainter(p)
+            painter = QPainter()
             if not painter.begin(p):
                 return
             scale_x = p.pageRect(QPrinter.Unit.DevicePixel).width() / widget.width()

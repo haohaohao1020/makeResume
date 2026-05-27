@@ -92,7 +92,8 @@ class ResumePreviewWidget(QWidget):
                                        accent_color, divider_color, section_bg, font_size,
                                        line_spacing, para_spacing)
             if cur_y is None:
-                break
+                painter.end()
+                return
 
         for sec in custom_sections:
             if not sec.get("visible", True):
@@ -104,7 +105,8 @@ class ResumePreviewWidget(QWidget):
                                        accent_color, divider_color, section_bg, font_size,
                                        line_spacing, para_spacing)
             if cur_y is None:
-                break
+                painter.end()
+                return
 
         painter.end()
 
