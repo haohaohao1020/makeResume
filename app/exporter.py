@@ -15,6 +15,7 @@ def _get_a4_page_size():
 
 def export_pdf(widget, file_path, page_size_name=None, resolution=300):
     try:
+        from PyQt6.QtCore import QMarginsF, QPoint
         page_size_name = page_size_name or DEFAULT_PAGE_SIZE
         pw, ph = PAGE_SIZES.get(page_size_name, PAGE_SIZES[DEFAULT_PAGE_SIZE])
 
@@ -23,22 +24,50 @@ def export_pdf(widget, file_path, page_size_name=None, resolution=300):
         printer.setOutputFileName(file_path)
         printer.setResolution(resolution)
         page_layout = QPageLayout(_get_a4_page_size(), QPageLayout.Orientation.Portrait,
-                                  QMarginsF(pw * 0.1, ph * 0.05, pw * 0.1, ph * 0.05))
+                                  QMarginsF(pw * 0.08, ph * 0.05, pw * 0.08, ph * 0.05))
         printer.setPageLayout(page_layout)
+
+        orig_size = widget.size()
+        a4_w = 794
+        a4_h = 1123
+        widget.resize(a4_w, max(widget.height(), a4_h))
+        widget.layout()
 
         painter = QPainter()
         if not painter.begin(printer):
+            widget.resize(orig_size)
             return False, "无法初始化PDF渲染器"
 
-        scale_x = printer.pageRect(QPrinter.Unit.DevicePixel).width() / widget.width()
-        scale_y = printer.pageRect(QPrinter.Unit.DevicePixel).height() / widget.height()
-        scale = min(scale_x, scale_y)
+        try:
+            page_rect = printer.pageRect(QPrinter.Unit.DevicePixel)
+            content_w = page_rect.width()
+            content_h = page_rect.height()
 
-        painter.scale(scale, scale)
-        widget.render(painter)
-        painter.end()
+            total_h = widget.height()
+            scale = content_w / widget.width()
+            scaled_h = total_h * scale
+
+            pages_needed = max(1, int((scaled_h + content_h - 1) // content_h))
+
+            for page in range(pages_needed):
+                if page > 0:
+                    printer.newPage()
+
+                y_offset = page * content_h / scale
+
+                painter.save()
+                painter.scale(scale, scale)
+                painter.translate(0, -y_offset)
+                widget.render(painter, QPoint(0, 0))
+                painter.restore()
+        finally:
+            painter.end()
+            widget.resize(orig_size)
+
         return True, "PDF导出成功"
     except Exception as e:
+        import traceback
+        traceback.print_exc()
         return False, f"PDF导出失败：{str(e)}"
 
 

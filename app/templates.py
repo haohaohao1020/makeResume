@@ -198,6 +198,7 @@ class TemplateManager:
             return None
         return {
             "template_id": template_id,
+            "section_order": list(template["section_order"]),
             "sections": {
                 key: {
                     "visible": True,

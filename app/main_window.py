@@ -117,8 +117,14 @@ class MainWindow(QMainWindow):
         main_layout.addWidget(splitter)
 
     def _create_left_panel(self):
-        panel = QWidget()
-        layout = QVBoxLayout(panel)
+        from PyQt6.QtWidgets import QTabWidget
+        from app.advanced_panel import AdvancedPanel
+
+        tab_widget = QTabWidget()
+        tab_widget.setTabPosition(QTabWidget.TabPosition.North)
+
+        tmpl_panel = QWidget()
+        layout = QVBoxLayout(tmpl_panel)
         layout.setContentsMargins(4, 4, 4, 4)
         layout.setSpacing(4)
 
@@ -147,7 +153,15 @@ class MainWindow(QMainWindow):
         layout.addWidget(apply_btn)
 
         layout.addStretch()
-        return panel
+
+        tab_widget.addTab(tmpl_panel, "模板")
+
+        self._advanced_panel = AdvancedPanel()
+        self._advanced_panel.avatar_changed.connect(self._on_avatar_changed)
+        self._advanced_panel.style_preset_applied.connect(self._on_style_preset_applied)
+        tab_widget.addTab(self._advanced_panel, "增强")
+
+        return tab_widget
 
     def _create_center_panel(self):
         panel = QWidget()
@@ -648,8 +662,44 @@ class MainWindow(QMainWindow):
     def _update_preview(self):
         self._sync_data_from_ui()
         self._preview_widget.set_resume_data(copy.deepcopy(self._resume_data))
+        self._apply_view_settings()
         total = self._section_editor.get_total_char_count()
         self._status_chars.setText(f"字数：{total}")
+
+    def _apply_view_settings(self):
+        if hasattr(self, '_advanced_panel'):
+            self._preview_widget.set_show_grid(self._advanced_panel.show_grid())
+            self._preview_widget.set_show_ruler(self._advanced_panel.show_ruler())
+            self._preview_widget.set_background_color(self._advanced_panel.get_bg_color())
+            self._preview_widget.set_background_texture(self._advanced_panel.get_bg_texture())
+
+    def _on_avatar_changed(self, avatar_data):
+        if not self._resume_data:
+            return
+        has_avatar = avatar_data.get("avatar_data") is not None
+        self._resume_data["avatar"] = {
+            "has_avatar": has_avatar,
+            "data": avatar_data.get("avatar_data"),
+            "size": avatar_data.get("avatar_size", 80),
+            "shape": avatar_data.get("avatar_shape", "circle"),
+        }
+        self._update_preview()
+
+    def _on_style_preset_applied(self, preset_key):
+        from app.style_presets import STYLE_PRESETS
+        preset = STYLE_PRESETS.get(preset_key)
+        if preset and self._resume_data:
+            self._resume_data["global_style"].update({
+                "font_family": preset.get("font_family", "Microsoft YaHei"),
+                "font_size": preset.get("font_size", 10),
+                "font_weight": preset.get("font_weight", "normal"),
+                "font_color": preset.get("font_color", "#2C3E50"),
+                "alignment": preset.get("alignment", "left"),
+                "line_spacing": preset.get("line_spacing", 1.5),
+            })
+            self._sync_ui_from_data()
+            self._update_preview()
+            self._statusbar.showMessage(f"已应用样式预设", 2000)
 
     def _commit_undo_state(self):
         if self._is_undo_redo or not self._prev_state or not self._resume_data:
