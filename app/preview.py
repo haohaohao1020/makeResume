@@ -1,7 +1,7 @@
 import copy
 
 from PyQt6.QtWidgets import QWidget, QSizePolicy
-from PyQt6.QtCore import Qt, QSize, QRect, QRectF
+from PyQt6.QtCore import Qt, QSize, QRect, QRectF, QByteArray
 from PyQt6.QtGui import QFont, QPainter, QColor, QPen, QBrush, QPixmap, QPainterPath
 
 from app.templates import SECTION_LABELS
@@ -296,6 +296,8 @@ class ResumePreviewWidget(QWidget):
         if avatar_img.isNull():
             return y
 
+        painter.save()
+
         avatar_x = x + w - size
         avatar_y = y
 
@@ -310,6 +312,7 @@ class ResumePreviewWidget(QWidget):
         else:
             painter.drawPixmap(avatar_x, avatar_y, pixmap)
 
+        painter.restore()
         return y + size + 10
 
     def _base64_to_image(self, data):
@@ -317,7 +320,8 @@ class ResumePreviewWidget(QWidget):
         from PyQt6.QtGui import QImage
         try:
             ba = base64.b64decode(data.encode("ascii"))
-            return QImage.fromData(ba, "PNG")
+            qba = QByteArray(ba)
+            return QImage.fromData(qba, "PNG")
         except Exception:
             return QImage()
 

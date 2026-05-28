@@ -235,3 +235,7 @@ class AdvancedPanel(QWidget):
 
     def get_bg_texture(self):
         return self._texture_combo.currentData()
+
+    def load_avatar(self, avatar_data):
+        if hasattr(self, '_avatar_editor') and self._avatar_editor:
+            self._avatar_editor.from_dict(avatar_data)

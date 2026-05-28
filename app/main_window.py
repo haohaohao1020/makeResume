@@ -628,6 +628,11 @@ class MainWindow(QMainWindow):
                 self._color_scheme_combo.setCurrentText(name)
                 break
 
+        if hasattr(self, '_advanced_panel'):
+            avatar_data = self._resume_data.get("avatar")
+            if avatar_data:
+                self._advanced_panel.load_avatar(avatar_data)
+
     def _sync_data_from_ui(self):
         if not self._resume_data:
             return

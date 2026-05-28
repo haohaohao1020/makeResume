@@ -3,10 +3,10 @@ import base64
 
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLabel,
-    QFileDialog, QSpinBox, QComboBox, QSizePolicy, QSlider, QDialog
+    QFileDialog, QSpinBox, QComboBox, QSizePolicy, QMessageBox
 )
-from PyQt6.QtCore import Qt, QSize, QRectF, pyqtSignal
-from PyQt6.QtGui import QPixmap, QImage, QPainter, QBrush, QColor, QPen, QPainterPath
+from PyQt6.QtCore import Qt, QSize, QByteArray, QBuffer, pyqtSignal
+from PyQt6.QtGui import QPixmap, QImage, QPainter, QColor, QPen, QPainterPath
 
 from app.i18n import tr
 
@@ -19,9 +19,11 @@ class AvatarManager:
 
     def set_avatar_from_file(self, file_path):
         try:
+            if not os.path.exists(file_path):
+                return False, "文件不存在"
             image = QImage(file_path)
             if image.isNull():
-                return False, "无法加载图片"
+                return False, "无法加载图片，请检查文件格式"
             if image.width() > 512 or image.height() > 512:
                 image = image.scaled(512, 512, Qt.AspectRatioMode.KeepAspectRatio,
                                      Qt.TransformationMode.SmoothTransformation)
@@ -37,18 +39,25 @@ class AvatarManager:
         return True
 
     def _image_to_base64(self, image):
-        from io import BytesIO
-        ba = bytearray()
-        buffer = BytesIO(ba)
-        image.save(buffer, "PNG")
-        return base64.b64encode(ba).decode("ascii")
+        if image.isNull():
+            return None
+        try:
+            ba = QByteArray()
+            buffer = QBuffer(ba)
+            buffer.open(QBuffer.OpenModeFlag.WriteOnly)
+            image.save(buffer, "PNG")
+            buffer.close()
+            return base64.b64encode(ba.data()).decode("ascii")
+        except Exception:
+            return None
 
     def _base64_to_image(self, data):
         if not data:
             return QImage()
         try:
             ba = base64.b64decode(data.encode("ascii"))
-            image = QImage.fromData(ba, "PNG")
+            qba = QByteArray(ba)
+            image = QImage.fromData(qba, "PNG")
             return image
         except Exception:
             return QImage()
@@ -60,7 +69,7 @@ class AvatarManager:
         image = self._base64_to_image(self._avatar_data)
         if image.isNull():
             return QPixmap()
-        size = size or self._avatar_size
+        size = size if size and size > 0 else self._avatar_size
         shape = shape or self._avatar_shape
         scaled = image.scaled(size, size, Qt.AspectRatioMode.KeepAspectRatio,
                               Qt.TransformationMode.SmoothTransformation)
@@ -73,6 +82,7 @@ class AvatarManager:
         result.fill(Qt.GlobalColor.transparent)
         painter = QPainter(result)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         path = QPainterPath()
         path.addEllipse(0, 0, size, size)
         painter.setClipPath(path)
@@ -100,21 +110,22 @@ class AvatarManager:
 
     def to_dict(self):
         return {
-            "avatar_data": self._avatar_data,
-            "avatar_size": self._avatar_size,
-            "avatar_shape": self._avatar_shape,
+            "has_avatar": self.has_avatar(),
+            "data": self._avatar_data,
+            "size": self._avatar_size,
+            "shape": self._avatar_shape,
         }
 
     def from_dict(self, data):
         if not data:
             return
-        self._avatar_data = data.get("avatar_data")
-        self._avatar_size = data.get("avatar_size", 80)
-        self._avatar_shape = data.get("avatar_shape", "circle")
+        self._avatar_data = data.get("data")
+        self._avatar_size = data.get("size", 80)
+        self._avatar_shape = data.get("shape", "circle")
 
 
 class AvatarEditorWidget(QWidget):
-    avatar_changed = pyqtSignal()
+    avatar_changed = pyqtSignal(dict)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -130,7 +141,7 @@ class AvatarEditorWidget(QWidget):
         self._preview_label.setFixedSize(100, 100)
         self._preview_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._preview_label.setStyleSheet("border: 1px dashed #999; background: #f5f5f5;")
-        self._preview_label.setToolTip(tr("avatar_settings"))
+        self._preview_label.setToolTip("头像预览")
         layout.addWidget(self._preview_label, alignment=Qt.AlignmentFlag.AlignCenter)
 
         btn_layout = QHBoxLayout()
@@ -175,33 +186,39 @@ class AvatarEditorWidget(QWidget):
         )
         if file_path:
             ok, msg = self._manager.set_avatar_from_file(file_path)
-            self._update_preview()
-            self.avatar_changed.emit()
+            if ok:
+                self._update_preview()
+                self.avatar_changed.emit(self._manager.to_dict())
+                QMessageBox.information(self, "成功", msg)
+            else:
+                QMessageBox.warning(self, "失败", msg)
 
     def _clear_avatar(self):
         self._manager.clear_avatar()
         self._update_preview()
-        self.avatar_changed.emit()
+        self.avatar_changed.emit(self._manager.to_dict())
 
     def _on_size_changed(self, value):
         self._manager.set_avatar_size(value)
         self._update_preview()
-        self.avatar_changed.emit()
+        self.avatar_changed.emit(self._manager.to_dict())
 
     def _on_shape_changed(self):
         shape = self._shape_combo.currentData()
         self._manager.set_avatar_shape(shape)
         self._update_preview()
-        self.avatar_changed.emit()
+        self.avatar_changed.emit(self._manager.to_dict())
 
     def _update_preview(self):
         if self._manager.has_avatar():
             pixmap = self._manager.get_avatar_pixmap(90)
             if not pixmap.isNull():
                 self._preview_label.setPixmap(pixmap)
+                self._preview_label.setStyleSheet("border: 1px solid #ccc; background: #fff;")
                 return
         self._preview_label.clear()
-        self._preview_label.setText("点击上方按钮上传头像")
+        self._preview_label.setText("点击上方按钮\n上传头像")
+        self._preview_label.setStyleSheet("border: 1px dashed #999; background: #f5f5f5;")
 
     def get_manager(self):
         return self._manager
@@ -216,6 +233,3 @@ class AvatarEditorWidget(QWidget):
         if idx >= 0:
             self._shape_combo.setCurrentIndex(idx)
         self._update_preview()
-
-
-from PyQt6.QtCore import pyqtSignal
